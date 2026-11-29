@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Ton">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<title>Ton</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand">
+    <span class="logo"></span>
+    <span class="brand-name">Ton</span>
+  </div>
+  <div class="actions">
+    <label class="master" title="Gesamtlautstärke">
+      <svg class="i" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>
+      <input type="range" id="master" min="0" max="100" value="100">
+      <span id="masterVal">100</span>
+    </label>
+    <span class="vsep"></span>
+    <button id="btnAdd" class="ghost" title="MP3s hinzufügen">
+      <svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">Töne</span>
+    </button>
+    <button id="btnEdit" class="ghost" title="Knöpfe bearbeiten">
+      <svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg><span class="lbl">Bearbeiten</span>
+    </button>
+    <button id="btnMore" class="ghost icon" title="Mehr">
+      <svg class="i" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
+    </button>
+    <button id="btnStop" class="stopall" title="Alles stoppen (Esc)">
+      <svg class="i fill" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Alles stopp
+    </button>
+  </div>
+</header>
+
+<main id="main">
+  <div id="empty" class="empty hidden">
+    <div class="wlogo"></div>
+    <h1>Ton</h1>
+    <p class="lead">Deine Töne als Knöpfe, wie bei einem Stream Deck.<br>Antippen oder Taste drücken, und es spielt.</p>
+    <button class="primary big" data-act="add">MP3s auswählen</button>
+    <p class="tip">Oder Dateien einfach hierher ziehen. Sie bleiben nur auf diesem Mac.</p>
+    <p class="credit">Entwickelt von Paul<span class="appVersion"></span></p>
+  </div>
+  <div id="grid" class="grid"></div>
+</main>
+
+<aside id="editor" class="hidden"></aside>
+
+<div id="menu" class="menu hidden">
+  <button data-act="backup"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Sicherung speichern</button>
+  <button data-act="restore"><svg class="i" viewBox="0 0 24 24"><path d="M12 20V9M7 14l5-5 5 5M5 4h14"/></svg>Sicherung öffnen</button>
+  <button data-act="reset" class="danger"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>Alles löschen</button>
+  <p class="credit">Entwickelt von Paul<span class="appVersion"></span></p>
+</div>
+
+<div id="drop" class="drop hidden"><div>MP3s hier loslassen</div></div>
+<div id="toast"></div>
+<input type="file" id="fileInput" accept="audio/*,.mp3,.m4a,.wav,.aac" multiple hidden>
+<input type="file" id="backupInput" accept=".json,application/json" hidden>
+<input type="file" id="replaceInput" accept="audio/*,.mp3,.m4a,.wav,.aac" hidden>
+
+<script src="app.js"></script>
+</body>
+</html>
