@@ -17,6 +17,7 @@
 <body>
 <header id="topbar">
   <div class="brand">
+    <button id="btnHome" class="ghost icon" title="Zum Start"><svg class="i" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v10h5v-6h4v6h5V10"/></svg></button>
     <span class="logo"></span>
     <span class="brand-name">Ton</span>
   </div>
@@ -43,14 +44,24 @@
 </header>
 
 <main id="main">
-  <div id="empty" class="empty hidden">
-    <div class="wlogo"></div>
-    <h1>Ton</h1>
-    <p class="lead">Deine Töne als Knöpfe, wie bei einem Stream Deck.<br>Antippen oder Taste drücken, und es spielt.</p>
-    <button class="primary big" data-act="add">MP3s auswählen</button>
-    <p class="tip">Oder Dateien einfach hierher ziehen. Sie bleiben nur auf diesem Mac.</p>
-    <p class="credit">Entwickelt von Paul<span class="appVersion"></span></p>
-  </div>
+  <section id="home" class="homescreen hidden">
+    <div class="wcard">
+      <div class="wlogo"></div>
+      <h1>Ton</h1>
+      <div id="resume" class="resume hidden">
+        <div class="resume-info"><b>Deine Töne</b><span id="resumeMeta"></span></div>
+        <button class="primary big" data-act="resume">Weiter</button>
+      </div>
+      <div id="hist" class="hist hidden"></div>
+      <p class="lead">Deine Töne als Knöpfe, wie bei einem Stream Deck.<br>Antippen oder Taste drücken, und es spielt.</p>
+      <div class="wbtns">
+        <button class="big" id="homeAdd" data-act="add">MP3s auswählen</button>
+        <button class="big" data-act="restore">Sicherung öffnen</button>
+      </div>
+      <p class="tip">Oder Dateien einfach hierher ziehen. Sie bleiben nur auf diesem Mac.</p>
+      <p class="credit">Entwickelt von Paul<span class="appVersion"></span></p>
+    </div>
+  </section>
   <div id="grid" class="grid"></div>
 </main>
 

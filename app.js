@@ -36,12 +36,20 @@ const DB = (() => {
       t.onerror = () => rej(t.error);
     });
   };
-  return { get: (k) => tx('readonly', (s) => s.get(k)), set: (k, v) => tx('readwrite', (s) => s.put(v, k)), del: (k) => tx('readwrite', (s) => s.delete(k)) };
+  return {
+    get: (k) => tx('readonly', (s) => s.get(k)),
+    set: (k, v) => tx('readwrite', (s) => s.put(v, k)),
+    del: (k) => tx('readwrite', (s) => s.delete(k)),
+    keys: () => tx('readonly', (s) => s.getAllKeys()),
+  };
 })();
 
 let state = { pads: [], master: 100 };
 let ready = false; // erst speichern, wenn sicher geladen
-const urls = new Map(); // Pad-ID → Blob-URL der Datei
+const urls = new Map(); // Datei-ID → Blob-URL
+// Jede Datei hat eine eigene ID. Beim Ersetzen oder Löschen bleibt die alte Datei liegen, solange der Verlauf sie braucht.
+const fid = (p) => p.fid || p.id;
+const urlOf = (p) => urls.get(fid(p));
 const bc = 'BroadcastChannel' in window ? new BroadcastChannel('ton') : null;
 let saveTimer = 0;
 function save() {
@@ -49,17 +57,21 @@ function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     await DB.set('state', state);
+    if (Date.now() - histLast > 10 * 60 * 1000) snapshot('Zwischenstand');
     if (bc) bc.postMessage('changed');
   }, 250);
 }
 async function load() {
   const s = await DB.get('state');
   if (s && Array.isArray(s.pads)) state = s;
-  for (const p of state.pads) if (!urls.has(p.id)) {
-    const blob = await DB.get('file:' + p.id);
-    if (blob) urls.set(p.id, URL.createObjectURL(blob));
-  }
+  await loadUrls();
   ready = true;
+}
+async function loadUrls() {
+  for (const p of state.pads) if (!urls.has(fid(p))) {
+    const blob = await DB.get('file:' + fid(p));
+    if (blob) urls.set(fid(p), URL.createObjectURL(blob));
+  }
 }
 // Ein zweites Fenster hat etwas geändert: neu laden, statt alten Stand drüberzuschreiben.
 if (bc) bc.onmessage = async () => {
@@ -67,7 +79,7 @@ if (bc) bc.onmessage = async () => {
   await load();
   for (const id of [...players.keys()]) if (!state.pads.find((p) => p.id === id)) dropPlayer(id);
   applyMaster();
-  render();
+  if (home) showHome(); else render();
   if (editId && !getPad(editId)) closeEditor(); else if (editId) renderEditor();
 };
 
@@ -93,11 +105,11 @@ function applyMaster() {
 }
 function player(p) {
   let pl = players.get(p.id);
-  if (pl && pl.url !== urls.get(p.id)) { dropPlayer(p.id); pl = null; }
+  if (pl && pl.url !== urlOf(p)) { dropPlayer(p.id); pl = null; }
   if (!pl) {
     const a = new Audio();
     a.preload = 'auto';
-    a.src = urls.get(p.id);
+    a.src = urlOf(p);
     const g = ac.createGain();
     ac.createMediaElementSource(a).connect(g).connect(masterGain);
     pl = { a, g, url: a.src, on: false, stopping: false, stopAt: 0 };
@@ -115,7 +127,7 @@ function dropPlayer(id) {
 const endOf = (p) => (p.end != null ? p.end : p.dur || 0);
 
 async function play(p) {
-  if (!urls.has(p.id)) return toast('Datei fehlt. Unter „Bearbeiten“ neu wählen.');
+  if (!urlOf(p)) return toast('Datei fehlt. Unter „Bearbeiten“ neu wählen.');
   ensureAudio();
   const pl = player(p);
   if (pl.on && !pl.stopping) return stop(p);
@@ -256,7 +268,7 @@ async function addFiles(files) {
       await DB.set('file:' + id, f);
       urls.set(id, URL.createObjectURL(f));
       state.pads.push({
-        id, name: f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim(), file: f.name,
+        id, fid: id, name: f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim(), file: f.name,
         color: COLORS[state.pads.length % COLORS.length], vol: 100, fadeIn: 0, fadeOut: 0, loop: false,
         start: 0, end: null, key: freeKey(), dur: info.dur, peaks: info.peaks,
       });
@@ -267,17 +279,18 @@ async function addFiles(files) {
     }
   }
   save();
-  render();
+  if (ok) hideHome(); else render();
   if (ok) toast(ok === 1 ? '1 Ton hinzugefügt.' : `${ok} Töne hinzugefügt.`);
 }
 async function replaceFile(p, f) {
   try {
     const info = await analyze(f);
-    await DB.set('file:' + p.id, f);
+    await snapshot('Vor dem Ersetzen');
+    const nf = uid();
+    await DB.set('file:' + nf, f);
     dropPlayer(p.id);
-    if (urls.has(p.id)) URL.revokeObjectURL(urls.get(p.id));
-    urls.set(p.id, URL.createObjectURL(f));
-    Object.assign(p, { file: f.name, dur: info.dur, peaks: info.peaks, start: 0, end: null });
+    urls.set(nf, URL.createObjectURL(f));
+    Object.assign(p, { fid: nf, file: f.name, dur: info.dur, peaks: info.peaks, start: 0, end: null });
     save();
     render();
     renderEditor();
@@ -293,15 +306,16 @@ let editing = false;
 let editId = null;
 function render() {
   const has = state.pads.length > 0;
-  $('#empty').classList.toggle('hidden', has);
-  $('#grid').classList.toggle('hidden', !has);
+  document.body.classList.toggle('nopads', !has);
+  if (!has && !home) return showHome();
+  $('#grid').classList.toggle('hidden', home);
   document.body.classList.toggle('editing', editing);
   $('#btnEdit').classList.toggle('on', editing);
   $('#grid').innerHTML = state.pads.map((p, i) => `
-    <button class="pad${p.id === editId ? ' sel' : ''}${urls.has(p.id) ? '' : ' missing'}" data-id="${p.id}" style="--c:${p.color}">
+    <button class="pad${p.id === editId ? ' sel' : ''}${urlOf(p) ? '' : ' missing'}" data-id="${p.id}" style="--c:${p.color}">
       <span class="top"><span class="num">${i + 1}</span>${p.key ? `<span class="key">${esc(p.key)}</span>` : ''}</span>
       <span class="name">${esc(p.name) || 'Ohne Namen'}</span>
-      <span class="meta"><span class="time">${fmt(endOf(p) - (p.start || 0))}</span>${p.loop ? icons.loop : ''}${p.fadeIn || p.fadeOut ? '<span>· Blende</span>' : ''}${urls.has(p.id) ? '' : '<span>· Datei fehlt</span>'}</span>
+      <span class="meta"><span class="time">${fmt(endOf(p) - (p.start || 0))}</span>${p.loop ? icons.loop : ''}${p.fadeIn || p.fadeOut ? '<span>· Blende</span>' : ''}${urlOf(p) ? '' : '<span>· Datei fehlt</span>'}</span>
       <span class="bar"><i></i></span>
     </button>`).join('') + (editing ? `<button class="addpad" data-act="add">${icons.plus}<span>Töne hinzufügen</span></button>` : '');
   paintPlaying();
@@ -465,11 +479,11 @@ $('#editor').addEventListener('click', async (e) => {
     }
     case 'replace': $('#replaceInput').click(); break;
     case 'delete':
-      if (await ask(`„${p.name}“ löschen?`, 'Löschen', true)) {
+      if (await ask(`„${p.name}“ löschen? Über den Verlauf auf dem Startbildschirm lässt sich das zurückholen.`, 'Löschen', true)) {
+        await snapshot('Vor dem Löschen');
         stop(p, 0.05);
         dropPlayer(p.id);
         state.pads.splice(i, 1);
-        await DB.del('file:' + p.id);
         save();
         closeEditor();
       }
@@ -508,7 +522,7 @@ document.addEventListener('keydown', (e) => {
     stopAll(0.06); // Esc = sofort still
     return;
   }
-  if (typing || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+  if (typing || home || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
   if (e.key === ' ') { e.preventDefault(); return; } // Leertaste soll nichts verschieben
   const p = state.pads.find((x) => x.key && x.key === e.key.toLowerCase());
   if (p) { e.preventDefault(); play(p); }
@@ -547,9 +561,13 @@ $('#menu').addEventListener('click', async (e) => {
   if (b.dataset.act === 'backup') backup();
   else if (b.dataset.act === 'restore') $('#backupInput').click();
   else if (b.dataset.act === 'reset') {
-    if (await ask('Alle Töne und Einstellungen auf diesem Gerät löschen? Ohne Sicherung ist das weg.', 'Alles löschen', true)) {
+    if (await ask('Alle Töne, Einstellungen und den Verlauf auf diesem Gerät löschen? Ohne Sicherung ist das weg.', 'Alles löschen', true)) {
       stopAll(0.05);
-      for (const p of state.pads) { dropPlayer(p.id); await DB.del('file:' + p.id); }
+      for (const p of state.pads) dropPlayer(p.id);
+      for (const k of await DB.keys()) if (String(k).startsWith('file:')) await DB.del(k);
+      await DB.del('history');
+      urls.forEach((u) => URL.revokeObjectURL(u));
+      urls.clear();
       state = { pads: [], master: 100 };
       await DB.set('state', state);
       if (bc) bc.postMessage('changed');
@@ -565,7 +583,7 @@ const blobToDataUrl = (b) => new Promise((res) => { const r = new FileReader(); 
 async function backup() {
   toast('Sicherung wird erstellt …', 60000);
   const files = {};
-  for (const p of state.pads) { const b = await DB.get('file:' + p.id); if (b) files[p.id] = await blobToDataUrl(b); }
+  for (const p of state.pads) { const b = await DB.get('file:' + fid(p)); if (b) files[fid(p)] = await blobToDataUrl(b); }
   const blob = new Blob([JSON.stringify({ app: 'ton', v: 1, state, files })], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -582,23 +600,129 @@ $('#backupInput').addEventListener('change', async (e) => {
     const d = JSON.parse(await f.text());
     if (d.app !== 'ton' || !d.state || !Array.isArray(d.state.pads)) throw new Error('keine Ton-Sicherung');
     if (!(await ask(`Sicherung mit ${d.state.pads.length} Tönen öffnen? Der jetzige Stand wird ersetzt.`, 'Öffnen'))) return;
+    await snapshot('Vor dem Öffnen einer Sicherung');
     stopAll(0.05);
-    for (const p of state.pads) { dropPlayer(p.id); await DB.del('file:' + p.id); }
+    for (const p of state.pads) dropPlayer(p.id);
     for (const [id, url] of Object.entries(d.files || {})) await DB.set('file:' + id, await (await fetch(url)).blob());
     await DB.set('state', d.state);
-    urls.forEach((u) => URL.revokeObjectURL(u));
-    urls.clear();
     await load();
+    await cleanFiles();
     if (bc) bc.postMessage('changed');
     closeEditor();
     applyMaster();
-    render();
+    hideHome();
     toast('Sicherung geöffnet.');
   } catch (err) {
     console.error(err);
     toast('Das ist keine gültige Ton-Sicherung.');
   }
 });
+
+// ---------- Startbildschirm ----------
+let home = false;
+function showHome() {
+  home = true;
+  if (editId) closeEditor();
+  document.body.classList.add('home');
+  $('#home').classList.remove('hidden');
+  $('#grid').classList.add('hidden');
+  const n = state.pads.length;
+  $('#resume').classList.toggle('hidden', !n);
+  $('#resumeMeta').textContent = `${n === 1 ? '1 Ton' : n + ' Töne'} · nur auf diesem Gerät`;
+  const add = $('#homeAdd');
+  add.textContent = n ? 'Töne hinzufügen' : 'MP3s auswählen';
+  add.classList.toggle('primary', !n);
+  renderHistory();
+}
+function hideHome() {
+  if (!state.pads.length) return showHome();
+  home = false;
+  document.body.classList.remove('home');
+  $('#home').classList.add('hidden');
+  $('#hist').classList.add('hidden');
+  render();
+}
+$('#btnHome').addEventListener('click', (e) => { e.currentTarget.blur(); showHome(); });
+$('#home').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  if (b.dataset.act === 'resume') hideHome();
+  else if (b.dataset.act === 'restore') $('#backupInput').click();
+  else if (b.dataset.act === 'hist') restoreSnapshot(Number(b.dataset.i));
+});
+
+// ---------- Verlauf: frühere Stände auf diesem Gerät ----------
+// Wie bei der Licht-App: beim Öffnen, vor dem Löschen, Ersetzen und Zurückholen, alle 10 Minuten beim Arbeiten.
+const HIST_MAX = 40;
+let histLast = 0;
+function sigOf(pads) {
+  const str = JSON.stringify(pads.map(({ peaks, ...p }) => p));
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+  return h + ':' + str.length;
+}
+async function snapshot(reason) {
+  if (!ready || !state.pads.length) return;
+  try {
+    const list = (await DB.get('history')) || [];
+    const sig = sigOf(state.pads);
+    histLast = Date.now();
+    if (list[0] && list[0].sig === sig) return; // nichts geändert seit dem letzten Eintrag
+    list.unshift({ at: Date.now(), n: state.pads.length, reason, sig, pads: JSON.parse(JSON.stringify(state.pads)) });
+    list.length = Math.min(list.length, HIST_MAX);
+    await DB.set('history', list);
+  } catch (e) { console.error(e); }
+}
+// Dateien, die weder gerade noch im Verlauf gebraucht werden, endgültig löschen
+async function cleanFiles() {
+  try {
+    const list = (await DB.get('history')) || [];
+    const need = new Set([...state.pads, ...list.flatMap((h) => h.pads)].map(fid));
+    for (const k of await DB.keys()) {
+      const id = String(k).startsWith('file:') ? String(k).slice(5) : null;
+      if (id && !need.has(id)) { await DB.del(k); if (urls.has(id)) { URL.revokeObjectURL(urls.get(id)); urls.delete(id); } }
+    }
+  } catch (e) { console.error(e); }
+}
+function whenText(ts) {
+  const d = new Date(ts);
+  const today = new Date();
+  const y = new Date(); y.setDate(today.getDate() - 1);
+  const time = d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === today.toDateString()) return 'Heute, ' + time;
+  if (d.toDateString() === y.toDateString()) return 'Gestern, ' + time;
+  return d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }) + ', ' + time;
+}
+const tonN = (n) => (n === 1 ? '1 Ton' : `${n} Töne`);
+async function renderHistory() {
+  const box = $('#hist');
+  const list = (await DB.get('history').catch(() => null)) || [];
+  if (!list.length || !home) { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  const cur = sigOf(state.pads);
+  box.innerHTML = `<div class="hist-head">Verlauf</div><div class="hist-list">${list.map((h, i) => {
+    const isNow = h.sig === cur;
+    return `<div class="hrow">
+      <div class="hinfo"><b>${esc(whenText(h.at))}</b><span>${esc(tonN(h.n))} · ${esc(h.reason)}</span></div>
+      ${isNow ? '<span class="hnow">aktuell</span>' : `<button class="ghost" data-act="hist" data-i="${i}">Zurückholen</button>`}
+    </div>`;
+  }).join('')}</div>
+  <p class="tip">Frühere Stände dieses Geräts. Zurückholen ersetzt den aktuellen Stand, der vorher selbst im Verlauf landet.</p>`;
+}
+async function restoreSnapshot(i) {
+  const list = (await DB.get('history').catch(() => null)) || [];
+  const h = list[i];
+  if (!h) return;
+  if (!(await ask(`Stand von ${whenText(h.at)} mit ${tonN(h.n)} zurückholen? Der jetzige Stand bleibt im Verlauf.`, 'Zurückholen'))) return;
+  await snapshot('Vor dem Zurückholen');
+  stopAll(0.05);
+  state.pads = JSON.parse(JSON.stringify(h.pads));
+  await loadUrls();
+  await DB.set('state', state);
+  if (bc) bc.postMessage('changed');
+  hideHome();
+  toast('Stand zurückgeholt.');
+}
 
 // ---------- Kleinkram ----------
 let toastTimer = 0;
@@ -644,7 +768,10 @@ async function showVersion() {
 (async () => {
   try { await load(); } catch (e) { console.error(e); toast('Speicher ließ sich nicht öffnen.'); }
   applyMaster();
+  await snapshot('Geöffnet');
+  cleanFiles();
   render();
+  showHome();
   showVersion();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
